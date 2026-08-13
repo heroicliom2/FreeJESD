@@ -69,6 +69,9 @@ $(eval $(call TEST_RULE,link_tx_rx_loopback,rtl/common/jesd_pkg.sv rtl/common/sc
 # --- Milestone 6 ---
 $(eval $(call TEST_RULE,fault_injection,rtl/common/jesd_pkg.sv rtl/common/scrambler.sv rtl/common/descrambler.sv rtl/common/octet_align.sv rtl/common/link_fsm.sv rtl/common/ilas_check.sv rtl/common/elastic_buffer.sv rtl/common/lmfc_gen.sv rtl/common/datapath_rx.sv rtl/common/buffer_release.sv rtl/common/transport_rx.sv rtl/common/jesd204b_rx_top.sv tb/common/tb_pkg.sv tb/common/jesd_golden_model.sv tb/integration/tb_fault_injection.sv))
 
+# --- Milestone 7 ---
+$(eval $(call TEST_RULE,stpl,rtl/common/stpl_gen.sv rtl/common/stpl_checker.sv tb/common/tb_pkg.sv tb/unit/tb_stpl.sv))
+
 # --- later milestones append more $(eval $(call TEST_RULE,...)) lines here,
 #     one per tb/unit/tb_*.sv or tb/integration/tb_*.sv, per doc 06 ---
 
@@ -79,7 +82,7 @@ test: $(TEST_LOGS)
 .PHONY: lint
 lint:
 	@if command -v $(VERILATOR) >/dev/null 2>&1; then \
-		$(VERILATOR) --lint-only -Wall $(shell find rtl -name '*.sv') ; \
+		$(VERILATOR) --lint-only -Wall verilator_waivers.vlt $(shell find rtl -name '*.sv') ; \
 	else \
 		echo "verilator not found on PATH — skipping lint (doc 05: skip rather than block)" ; \
 	fi

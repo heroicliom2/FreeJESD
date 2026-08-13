@@ -45,7 +45,11 @@ its header comment for verification status first.
       — see docs/HANDOFF.md for why, same convention the golden model already established)
 - [x] SYSREF handling for deterministic latency (subclass 1) (`lmfc_gen.sv` + `buffer_release.sv`'s
       cross-lane, LMFC-aligned one-time release latch, wired into `jesd204b_rx_top.sv`)
-- [x] 8B/10B encoding/decoding
+- [x] 8B/10B encoding/decoding — codec itself is built and independently verified
+      (`phy_8b10b_enc.sv`/`_dec.sv`), but **not yet wired into the top-level RX/TX modules**
+      (`octet_align.sv` was built against already-decoded octets, per doc03's documented
+      "alternate signature" — see docs/ARCHITECTURE.md's "Known gaps"); every integration test in
+      this project, including the TX->RX loopback, drives/checks post-decode octets directly
 - [x] ILAS (Initial Lane Alignment Sequence) generation and checking, both directions
       (`ilas_check.sv` RX-side, `link_tx.sv` TX-side — same `jesd_pkg` config-octet layout as the
       single source of truth for both)
@@ -55,13 +59,19 @@ its header comment for verification status first.
       handling, both directions (`transport_rx.sv` strips positionally, `transport_tx.sv` inserts
       positionally — doc02 §7's own project-documented convention, see docs/HANDOFF.md, no literal
       JEDEC mapping table available in this environment)
+- [x] Standard Test Pattern (STPL) self-test infrastructure (`stpl_gen.sv`/`stpl_checker.sv`,
+      a self-synchronizing LFSR pattern generator/checker — same purpose as LiteJESD204B's built-in
+      STPL feature, project-own pattern construction since the literal JEDEC Annex pattern isn't
+      available in this environment)
 - [ ] APB/AXI4-Lite register map for configuration and status (stretch goal, post-v0.1)
-- [x] Simulation testbenches (unit-level infrastructure, codec/scrambler tests, golden-model TX
-      generator, full RX-chain and multi-lane deskew integration tests, a real TX->RX loopback
-      — `jesd204b_tx_top` feeding `jesd204b_rx_top` directly with no golden model on the check side
-      — and directed fault-injection tests: a mid-bring-up CGS interruption, an ILAS checksum
-      failure followed by a clean recovery pass, and an unrecoverable lane skew that must report a
-      defined `overflow_o` fault rather than silently corrupting data)
+- [x] Simulation testbenches (unit-level infrastructure, codec/scrambler/STPL round-trip tests,
+      golden-model TX generator, full RX-chain and multi-lane deskew integration tests, a real
+      TX->RX loopback — `jesd204b_tx_top` feeding `jesd204b_rx_top` directly with no golden model
+      on the check side — and directed fault-injection tests: a mid-bring-up CGS interruption, an
+      ILAS checksum failure followed by a clean recovery pass, and an unrecoverable lane skew that
+      must report a defined `overflow_o` fault rather than silently corrupting data)
+- [x] `make lint` (Verilator) clean, every waived finding individually documented in
+      `verilator_waivers.vlt`
 - [ ] FPGA reference designs (Xilinx / Intel)
 
 ## Repository Structure
@@ -75,18 +85,20 @@ FreeJESD/
 │   └── common/             # Shared modules: jesd_pkg, 8b/10b codec, scrambler/descrambler,
 │                           # single-lane RX link layer (octet_align, link_fsm, ilas_check,
 │                           # elastic_buffer, lmfc_gen, datapath_rx), RX transport + multi-lane
-│                           # top (transport_rx, buffer_release, jesd204b_rx_top), and the TX
-│                           # side (transport_tx, link_tx, jesd204b_tx_top)
+│                           # top (transport_rx, buffer_release, jesd204b_rx_top), the TX side
+│                           # (transport_tx, link_tx, jesd204b_tx_top), and STPL self-test
+│                           # infra (stpl_gen, stpl_checker)
 ├── tb/
 │   ├── common/             # Shared testbench macros (tb_pkg.sv) + the
 │   │                        # independent golden-model TX octet-stream generator
 │   ├── smoke/              # Toolchain smoke test
 │   ├── unit/                # Per-module self-checking testbenches
-│   └── integration/         # Full-chain tests driven by the golden model (e.g. tb_datapath_rx.sv)
-├── docs/                   # Toolchain status/bug log, agent handoff notes,
-│                           # generated architecture notes
+│   └── integration/         # Full-chain tests: golden-model-driven RX, TX->RX loopback,
+│                           # multi-lane deskew, fault injection
+├── docs/                   # Toolchain status/bug log, agent handoff notes, ARCHITECTURE.md
 ├── Makefile                # make test / make test_<name> / make lint / make clean
-└── LICENSE, CONTRIBUTING.md
+├── verilator_waivers.vlt   # documented make-lint exceptions
+└── LICENSE, CONTRIBUTING.md, THIRD_PARTY_NOTICES.md
 ```
 
 ## Getting Started
@@ -97,7 +109,8 @@ FreeJESD/
   project targets/tests against (see
   [instructions/05-CODING-AND-TOOLING-GUIDELINES.md](instructions/05-CODING-AND-TOOLING-GUIDELINES.md)
   for exactly which SystemVerilog subset is used and why)
-- (Optional) Verilator, for `make lint` — skipped cleanly if not installed
+- (Optional) Verilator, for `make lint` — skipped cleanly if not installed; `make lint` is
+  clean on this project when it is (see `verilator_waivers.vlt` for the documented exceptions)
 - (Optional) Xilinx Vivado or Intel Quartus for FPGA synthesis, later
 
 ### Simulation
@@ -114,36 +127,40 @@ version and machine-specific setup notes if you're setting up fresh.
 
 ## Status
 
-> **Early development, actively built milestone-by-milestone by an AI coding
-> agent.** Milestones 0–6 are implemented and passing under Icarus Verilog
-> (17 testbenches, `make test`): toolchain smoke test, shared package
-> (`jesd_pkg`, including the ILAS config-octet layout), 8b/10b codec,
-> scrambler/descrambler, an independent golden-model TX octet-stream
-> generator (CGS → 4-multiframe ILAS → scrambled user data), a
-> single-lane RX link layer (`octet_align`, `link_fsm`, `ilas_check`,
-> `elastic_buffer`, `lmfc_gen`, wired together in `datapath_rx`) — verified
-> end-to-end by driving the real RX chain with the golden model for both
-> unscrambled and scrambled links, at all three supported datapath widths
-> (16/32/64-bit) — the RX transport layer + multi-lane top level
-> (`transport_rx`, `buffer_release`, `jesd204b_rx_top`) — verified for
-> L=1/2/4 lanes x all three datapath widths, plus a dedicated multi-lane
-> deskew test that injects real inter-lane skew and confirms
-> `buffer_release` still waits for every lane before releasing — a
-> full TX side (`transport_tx`, `link_tx`, `jesd204b_tx_top`), verified by
-> wiring it directly into the RX core with no golden model involved at all:
-> the already-validated RX core is the checker, for L=1/2/4 lanes x both
-> scrambled and unscrambled links — and now directed fault injection proving
-> those faults are handled *end to end* (defined error flags, successful
-> re-sync, no silent corruption), not just correctly reported by the owning
-> module in isolation. See
-> [instructions/06-BUILD-ROADMAP.md](instructions/06-BUILD-ROADMAP.md) for
-> the full milestone list and exit criteria,
+> **v0.1 complete** — all 7 milestones in the build roadmap are implemented
+> and passing under Icarus Verilog (18 testbenches, `make test`), and
+> `make lint` (Verilator) is clean. This means: a single-clock-domain
+> Subclass-1 RX and TX core, 1/2/4 lanes, 16/32/64-bit configurable internal
+> datapath width, scrambled and unscrambled links, cross-lane deskew, a
+> real TX→RX loopback with no golden model on the check side (the
+> already-validated RX core checks the TX core directly), directed fault
+> injection, and STPL self-test infrastructure — all built from a spec pack
+> by an AI coding agent (Claude Code), with the development trail (real bugs
+> found, design decisions made) left visible in commit history and code
+> comments rather than cleaned up after the fact.
+>
+> **Two known, honestly-documented gaps remain** (not hidden, not silently
+> assumed away — see
+> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#known-gaps-real-not-hidden)):
+> the 8B/10B PHY codec is built and independently verified but not yet wired
+> into the top-level RX/TX modules (every integration test currently drives
+> post-decode octets directly), and there's no content-driven recovery path
+> if CGS characters reappear mid-session after SYNCED. Neither blocks the
+> v0.1 scope as defined in the spec pack, but both matter before trusting
+> this for real hardware.
+>
+> See [instructions/06-BUILD-ROADMAP.md](instructions/06-BUILD-ROADMAP.md)
+> for the full milestone list and exit criteria,
+> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the current-state
+> architecture snapshot (layering, module inventory, every documented
+> deviation from the spec pack),
 > [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md) for a running log of real bugs the
 > testbenches have caught along the way, and
 > [docs/HANDOFF.md](docs/HANDOFF.md) for the living "what a fresh session
-> needs to know before continuing" notes — including several genuine design
-> bugs (not just toolchain quirks) that full-chain integration testing
-> caught but no individual module's own unit test did.
+> needs to know before continuing" notes — including every genuine design
+> bug (not just toolchain quirks) that full-chain integration testing
+> caught but no individual module's own unit test did, milestone by
+> milestone.
 > Contributions and feedback are welcome — including on the "AI wrote this"
 > premise itself.
 
@@ -153,7 +170,7 @@ Contributions are welcome! Please open an issue or submit a pull request. See [C
 
 ## License
 
-This project is licensed under the **CERN Open Hardware Licence Version 2 – Permissive (CERN-OHL-P v2)**. See [LICENSE](LICENSE) for details.
+This project is licensed under the **CERN Open Hardware Licence Version 2 – Permissive (CERN-OHL-P v2)**. See [LICENSE](LICENSE) for details. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the two architecturally-referenced open-source cores this project builds on the ideas of (not the code of).
 
 ## References
 

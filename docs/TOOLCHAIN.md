@@ -15,16 +15,17 @@ Icarus Verilog version 14.0 (devel) ()
 `C:\iverilog\bin` and `C:\msys64\usr\bin` (GNU Make 4.4.1, `make.exe`) are
 in the persistent registry-backed PATH now, so **any new shell/terminal/IDE
 session** (opened after 2026-08-04) has `iverilog`/`vvp`/`make` available
-with no setup. This only affects *new* processes — a shell that was already
-running before the change won't see it until restarted. If a tool session
-in this repo doesn't have them on PATH, it's an old/pre-existing shell; the
-old per-session workaround still works as a fallback:
+with no setup. `C:\msys64\mingw64\bin` (Verilator — see below) was added the
+same way on 2026-08-06. This only affects *new* processes — a shell that was
+already running before the change won't see it until restarted. If a tool
+session in this repo doesn't have them on PATH, it's an old/pre-existing
+shell; the old per-session workaround still works as a fallback:
 ```
 # bash / Git Bash
-export PATH="/c/iverilog/bin:/c/msys64/usr/bin:$PATH"
+export PATH="/c/iverilog/bin:/c/msys64/usr/bin:/c/msys64/mingw64/bin:$PATH"
 
 # PowerShell
-$env:PATH = "C:\iverilog\bin;C:\msys64\usr\bin;$env:PATH"
+$env:PATH = "C:\iverilog\bin;C:\msys64\usr\bin;C:\msys64\mingw64\bin;$env:PATH"
 ```
 
 **Environment quirk:** iverilog can fail with `Error opening temporary file
@@ -33,23 +34,13 @@ are correctly set in the shell — it seems to want a literal `C:\TEMP`
 sometimes regardless. Fix: `mkdir -p /c/TEMP` once per machine. Not a code
 issue, just a one-time local setup step.
 
-## Milestone 0-3 status: all passing (`make test`, 10 testbenches)
+## Status as of Milestone 7 (v0.1 complete): all passing (`make test`, 18 testbenches)
 
-```
-$ make test
-...
-TESTBENCH PASSED: tb_smoke
-TESTBENCH PASSED: tb_phy_8b10b
-TESTBENCH PASSED: tb_scrambler
-TESTBENCH PASSED: tb_golden_model
-TESTBENCH PASSED: tb_lmfc_gen
-TESTBENCH PASSED: tb_elastic_buffer
-TESTBENCH PASSED: tb_octet_align
-TESTBENCH PASSED: tb_link_fsm
-TESTBENCH PASSED: tb_ilas_check
-TESTBENCH PASSED: tb_datapath_rx
-All testbenches passed.
-```
+See `docs/HANDOFF.md` and `docs/ARCHITECTURE.md` for what each testbench
+actually covers; the full list has grown well past the Milestone 0-3 set
+originally captured here. `make test` output ends with
+`All testbenches passed.` when everything's green — check there rather than
+trusting this file to list every testbench by name going forward.
 
 ## Real bugs this toolchain caught on first run (kept here for reference —
 ## the same classes of bug are worth watching for in every later milestone)
@@ -117,6 +108,18 @@ needed.
 
 ## Verilator (secondary lint, doc 05)
 
-Not checked yet in this environment. `make lint` no-ops with a clear message
-when `verilator` is not on `PATH`, per doc 05's "skip rather than block"
-guidance.
+Installed via the MSYS2 `mingw64` package (`pacman -S mingw-w64-x86_64-verilator`,
+already done on this machine) — lives at `C:\msys64\mingw64\bin`, **not**
+`C:\msys64\usr\bin` where `make`/other MSYS2 tools are; easy to miss if you
+only check the usual `usr/bin` location.
+
+```
+$ verilator --version
+Verilator 5.050 2026-07-01 rev vUNKNOWN-built20260702
+```
+
+`make lint` is clean (`verilator_waivers.vlt` documents every waived
+finding — none were real bugs, see that file and `docs/HANDOFF.md`'s
+Milestone 7 section for the full triage, including the real architectural
+gap the `MULTITOP` waiver's note surfaces: `phy_8b10b_enc.sv`/`_dec.sv` are
+built but not wired into the top-level RX/TX modules).
