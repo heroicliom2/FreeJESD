@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: CERN-OHL-P-2.0
+// FreeJESD — JESD204B Open-Source IP Core
+//
+// Lint waiver file for this project's `make lint` target (`.vlt`, the
+// linter's own config-directive format — not compiled by iverilog, doesn't
+// touch any RTL source).
+// instructions/06-BUILD-ROADMAP.md Milestone 7's exit criterion is
+// "make lint clean or documented exceptions" — every waiver below is a
+// real, understood false positive, not a blanket suppression; each has its
+// own comment explaining why. If `make lint` ever reports something NEW in
+// one of these files, look at it — a waiver silences a specific known
+// pattern, not "warnings from this file in general" (see the `-rule`
+// scoping on each line).
+
+`verilator_config
+
+// BLKSEQ ("blocking assignment in sequential logic process"): these three
+// files use blocking assignments *only* for local scratch variables inside
+// an always_ff block (accumulate a value across a same-cycle loop, commit
+// exactly once via a final nonblocking assign to the real register) — a
+// deliberate, documented pattern that works around a real same-cycle
+// nonblocking-read-of-stale-value trap (see each file's own header:
+// transport_rx.sv's samp_acc_next, transport_tx.sv's samp_hold_next,
+// stpl_checker.sv's bounded resync search). Verilator's generic BLKSEQ rule
+// can't distinguish "blocking-assigned scratch var, one final <= commit"
+// from an actual missing-nonblocking bug, so it flags every line in the
+// pattern.
+lint_off -rule BLKSEQ -file "*transport_rx.sv"
+lint_off -rule BLKSEQ -file "*transport_tx.sv"
+lint_off -rule BLKSEQ -file "*stpl_checker.sv"
+
+// UNUSEDSIGNAL: jesd_pkg.sv's ILAS config-octet packing (see its own header
+// for the exact bit table) stores several fields as 5-bit values inside
+// 8-bit octets, with the top 2-3 bits reserved/zero by construction — the
+// unused upper bits verilator flags on o3/o7/o8/o9/o10 and on
+// l_val/n_val/np_val/s_val's input widths are exactly those reserved bits,
+// not dead logic. ilas_unpack_config's `unpacked[88:65]` similarly covers
+// the packed return value's unused upper range for fields narrower than
+// their storage slot.
+lint_off -rule UNUSEDSIGNAL -file "*jesd_pkg.sv"
+lint_off -rule UNUSEDSIGNAL -file "*ilas_check.sv"
+
+// UNUSEDSIGNAL: stpl_checker.sv's lfsr_fb() intentionally reads only the
+// LFSR's tap bits (st[31], st[21], st[1], st[0]) out of the full 32-bit
+// state — that's what an LFSR feedback function *is*, not an oversight.
+lint_off -rule UNUSEDSIGNAL -file "*stpl_checker.sv"
+
+// UNUSEDSIGNAL: transport_rx.sv/transport_tx.sv declare `converter_idx` as
+// a plain `integer` (32-bit), matching this project's established
+// loop/scratch-variable convention throughout (see e.g. any module's
+// `integer i;` pattern) rather than hand-sizing it to $clog2(M) — the
+// unused upper bits are inherent to that convention, not a real range bug
+// (M is a small compile-time parameter in every config this project
+// targets).
+lint_off -rule UNUSEDSIGNAL -file "*transport_rx.sv"
+lint_off -rule UNUSEDSIGNAL -file "*transport_tx.sv"
+
+// UNUSEDSIGNAL: link_tx.sv's scr_ctrl_o/buf_overflow/buf_underflow are
+// scrambler.sv's/elastic_buffer.sv's own output ports, wired up for
+// completeness of the instance connection but not currently propagated to
+// link_tx.sv's own outputs (this module has no ctrl-output or fault-output
+// port at all yet — a real future observability gap, not a bug: if a
+// future milestone wants per-lane TX pacing-buffer fault visibility, expose
+// these as real output ports instead of just re-waiving this).
+lint_off -rule UNUSEDSIGNAL -file "*link_tx.sv"
+
+// PINCONNECTEMPTY: jesd204b_rx_top.sv deliberately leaves several of
+// datapath_rx.sv's introspection-only outputs (state_o, mf_index_o,
+// cfg_valid_o, cfg_octets_o, descr_valid_o/data_o/ctrl_o — all pre-elastic-
+// buffer signals meant for a testbench to probe datapath_rx.sv directly, see
+// that module's own header) and lmfc_gen.sv's count_o unconnected at the top
+// level — nothing there needs them, they're not accidentally dropped wires.
+lint_off -rule PINCONNECTEMPTY -file "*jesd204b_rx_top.sv"
+
+// MULTITOP: `make lint` runs verilator over every rtl/common/*.sv file at
+// once as a library, not one fixed design with one true top — several
+// modules (jesd204b_rx_top, jesd204b_tx_top, phy_8b10b_enc/_dec,
+// stpl_gen/_checker) aren't instantiated by anything else *within rtl/ *,
+// so verilator reports them all as candidate tops. This is expected for a
+// library lint, not a real duplicate-top problem.
+//
+// Also surfaced here (this warning is *why* phy_8b10b_enc/_dec show up as
+// unreferenced tops, worth recording, not just waiving): the 8b/10b codec
+// is fully built and independently verified (tb_phy_8b10b.sv) but is NOT
+// actually wired into jesd204b_rx_top.sv/jesd204b_tx_top.sv's signal path —
+// octet_align.sv was built against doc03's documented "alternate signature"
+// (pre-decoded [7:0] octet + is_k, not raw [9:0] PHY symbols), and link_tx.sv
+// mirrors that on the TX side, so every top-level test in this project
+// (including the TX->RX loopback) drives/checks already-8b10b-decoded
+// octets directly. This is a real, currently-undone piece of doc01's
+// architecture (the "PHY adapter" layer sits built but disconnected) — not
+// fixed here (it would mean widening jesd204b_rx_top.sv/jesd204b_tx_top.sv's
+// top-level ports to raw symbols and re-verifying every integration test
+// against them, a real milestone's worth of work, not a lint cleanup) — see
+// docs/HANDOFF.md for the full writeup and don't assume raw-symbol PHY
+// integration works just because the codec's own unit test passes.
+lint_off -rule MULTITOP
+
+// WIDTHEXPAND: octet_align.sv/elastic_buffer.sv/lmfc_gen.sv each compare a
+// narrower counter register against a wider constant expression (e.g.
+// run_cnt==STABLE_CNT-1, level==DEPTH, count_o==LMFC_CYCLES-1) — standard,
+// well-defined Verilog implicit width extension, not a real truncation/
+// overflow risk: each counter is sized (via $clog2 or an explicit parameter)
+// to exactly hold the compared constant's value by construction.
+lint_off -rule WIDTHEXPAND -file "*octet_align.sv"
+lint_off -rule WIDTHEXPAND -file "*elastic_buffer.sv"
+lint_off -rule WIDTHEXPAND -file "*lmfc_gen.sv"
