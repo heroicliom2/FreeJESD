@@ -33,28 +33,32 @@ its header comment for verification status first.
 ## Features
 
 - [ ] JESD204B subclass 0, 1, and 2 support (subclass 1 targeted for v0.1)
-- [x] Configurable number of lanes (L) and converters (M) — RX side working for L=1/2/4
+- [x] Configurable number of lanes (L) and converters (M) — both directions, L=1/2/4
       (`jesd204b_rx_top.sv`: per-lane `datapath_rx` + shared `lmfc_gen`/`buffer_release` +
-      `transport_rx`); TX-side multi-lane (`jesd204b_tx_top.sv`) is Milestone 5
+      `transport_rx`; `jesd204b_tx_top.sv`: per-lane `link_tx` + shared `transport_tx`)
 - [x] Configurable internal datapath width — 16/32/64-bit (`DW_OCTETS` = 2/4/8), compile-time
-      parameter threaded through the scrambler/descrambler/elastic buffer/RX datapath/transport
-      layer, so the core isn't locked to one converter bit width (e.g. 8/16/32-bit ADCs, F
+      parameter threaded through the scrambler/descrambler/elastic buffer/transport layer on both
+      RX and TX, so the core isn't locked to one converter bit width (e.g. 8/16/32-bit ADCs, F
       constrained to a multiple of the chosen width)
 - [x] RX link layer state machine, single lane (`link_fsm.sv`: RESET->WAIT_FOR_PHY->CGS->ILAS->SYNCED, with fault re-entry)
-- [ ] TX link layer state machine
+- [x] TX link layer state machine (`link_tx.sv`: CGS->ILAS->SYNCED generator, open-loop by design
+      — see docs/HANDOFF.md for why, same convention the golden model already established)
 - [x] SYSREF handling for deterministic latency (subclass 1) (`lmfc_gen.sv` + `buffer_release.sv`'s
       cross-lane, LMFC-aligned one-time release latch, wired into `jesd204b_rx_top.sv`)
 - [x] 8B/10B encoding/decoding
-- [x] ILAS (Initial Lane Alignment Sequence) generation and checking (RX side; TX-side `link_tx.sv` is Milestone 5)
+- [x] ILAS (Initial Lane Alignment Sequence) generation and checking, both directions
+      (`ilas_check.sv` RX-side, `link_tx.sv` TX-side — same `jesd_pkg` config-octet layout as the
+      single source of truth for both)
 - [x] Synchronization and alignment logic (`octet_align.sv`, `elastic_buffer.sv`, `buffer_release.sv`
       cross-lane deskew, verified under injected inter-lane skew)
 - [x] Transport layer: deterministic lane<->converter octet mapping and `/F//A/` alignment-marker
-      stripping (`transport_rx.sv`, doc02 §7's own project-documented convention — see
-      docs/HANDOFF.md, no literal JEDEC mapping table available in this environment)
+      handling, both directions (`transport_rx.sv` strips positionally, `transport_tx.sv` inserts
+      positionally — doc02 §7's own project-documented convention, see docs/HANDOFF.md, no literal
+      JEDEC mapping table available in this environment)
 - [ ] APB/AXI4-Lite register map for configuration and status (stretch goal, post-v0.1)
 - [x] Simulation testbenches (unit-level infrastructure, codec/scrambler tests, golden-model TX
-      generator, a full RX-chain integration test driven by the golden model, and a multi-lane
-      link-level integration + deskew test)
+      generator, full RX-chain and multi-lane deskew integration tests, and a real TX->RX loopback
+      — `jesd204b_tx_top` feeding `jesd204b_rx_top` directly with no golden model on the check side)
 - [ ] FPGA reference designs (Xilinx / Intel)
 
 ## Repository Structure
@@ -67,9 +71,9 @@ FreeJESD/
 ├── rtl/
 │   └── common/             # Shared modules: jesd_pkg, 8b/10b codec, scrambler/descrambler,
 │                           # single-lane RX link layer (octet_align, link_fsm, ilas_check,
-│                           # elastic_buffer, lmfc_gen, datapath_rx), RX transport layer +
-│                           # multi-lane top (transport_rx, buffer_release, jesd204b_rx_top)
-│                           # tx/ lands here once Milestone 5 completes
+│                           # elastic_buffer, lmfc_gen, datapath_rx), RX transport + multi-lane
+│                           # top (transport_rx, buffer_release, jesd204b_rx_top), and the TX
+│                           # side (transport_tx, link_tx, jesd204b_tx_top)
 ├── tb/
 │   ├── common/             # Shared testbench macros (tb_pkg.sv) + the
 │   │                        # independent golden-model TX octet-stream generator
@@ -108,8 +112,8 @@ version and machine-specific setup notes if you're setting up fresh.
 ## Status
 
 > **Early development, actively built milestone-by-milestone by an AI coding
-> agent.** Milestones 0–4 are implemented and passing under Icarus Verilog
-> (14 testbenches, `make test`): toolchain smoke test, shared package
+> agent.** Milestones 0–5 are implemented and passing under Icarus Verilog
+> (16 testbenches, `make test`): toolchain smoke test, shared package
 > (`jesd_pkg`, including the ILAS config-octet layout), 8b/10b codec,
 > scrambler/descrambler, an independent golden-model TX octet-stream
 > generator (CGS → 4-multiframe ILAS → scrambled user data), a
@@ -117,11 +121,15 @@ version and machine-specific setup notes if you're setting up fresh.
 > `elastic_buffer`, `lmfc_gen`, wired together in `datapath_rx`) — verified
 > end-to-end by driving the real RX chain with the golden model for both
 > unscrambled and scrambled links, at all three supported datapath widths
-> (16/32/64-bit) — and the RX transport layer + multi-lane top level
+> (16/32/64-bit) — the RX transport layer + multi-lane top level
 > (`transport_rx`, `buffer_release`, `jesd204b_rx_top`) — verified for
 > L=1/2/4 lanes x all three datapath widths, plus a dedicated multi-lane
 > deskew test that injects real inter-lane skew and confirms
-> `buffer_release` still waits for every lane before releasing. See
+> `buffer_release` still waits for every lane before releasing — and now a
+> full TX side (`transport_tx`, `link_tx`, `jesd204b_tx_top`), verified by
+> wiring it directly into the RX core with no golden model involved at all:
+> the already-validated RX core is the checker, for L=1/2/4 lanes x both
+> scrambled and unscrambled links. See
 > [instructions/06-BUILD-ROADMAP.md](instructions/06-BUILD-ROADMAP.md) for
 > the full milestone list and exit criteria,
 > [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md) for a running log of real bugs the

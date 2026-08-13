@@ -17,14 +17,16 @@ billing page before the user asked to just remove it). No CI workflow exists
 in this repo currently — don't re-add one speculatively; if a future session
 or the user wants CI back, that's a fresh decision, not a default to restore.
 
-## Status as of 2026-08-05
+## Status as of 2026-08-06
 
-Milestones 0-4 (`instructions/06-BUILD-ROADMAP.md`) are **implemented and
-verified** — `make test` passes end-to-end (14 testbenches). Milestone 4
+Milestones 0-5 (`instructions/06-BUILD-ROADMAP.md`) are **implemented and
+verified** — `make test` passes end-to-end (16 testbenches). Milestone 4
 (`buffer_release.sv`, `transport_rx.sv`, `jesd204b_rx_top.sv` for L=1/2/4)
-is documented in its own section below ("Milestone 4 resolution") — read
-that before touching multi-lane or transport-layer code, it resolves two
-real gaps left open after Milestone 3.
+is documented in its own section below ("Milestone 4 resolution"); Milestone
+5 (`transport_tx.sv`, `link_tx.sv`, `jesd204b_tx_top.sv`, the TX->RX
+loopback) has its own section too ("Milestone 5 resolution") — **read that
+one before touching any TX-side code**, it documents three real bugs the
+loopback test caught that no unit test alone found.
 
 Milestones 0-3 testbenches (10 of the 14):
 - `tb_smoke` — toolchain construct smoke test
@@ -61,6 +63,23 @@ Milestone 4 testbenches (the remaining 4):
   explicit exit criterion): lane 1's entire stream delayed 37 cycles behind
   lane 0, confirms `buffer_release` still waits for both lanes and neither
   `elastic_buffer` overflows absorbing the skew
+
+Milestone 5 testbenches (the remaining 2):
+- `tb_transport_tx` — round trip through the already-verified
+  `transport_rx.sv` (not a hand-computed table — see its own header for why
+  that's a legitimate check here), L∈{1,2,4} x DW_OCTETS∈{2,4,8}, 9
+  combinations
+- `tb_link_tx_rx_loopback` — **the real Milestone 5 test and this project's
+  first genuine TX**: `jesd204b_tx_top` feeds `jesd204b_rx_top` directly, no
+  golden model involved at all (the already-validated RX core is the
+  checker, per doc 06's own framing of this milestone). L∈{1,2,4} x
+  SCR∈{0,1}, the roadmap's stated exit criterion. Checks a free-running
+  per-converter counter (with the converter's own identity encoded in the
+  top octet) arrives strictly increasing and correctly attributed on the RX
+  side — see the file's own header for why this is the right check here
+  (a long pipeline makes exact cycle-level correlation impractical; this
+  project's transport-layer bit-exactness is already separately proven by
+  `tb_transport_tx.sv`/`tb_transport_rx.sv`)
 
 Milestone 4 (RX transport layer + multi-lane — `transport_rx.sv`,
 `buffer_release.sv`, extend to `jesd204b_rx_top.sv` for L=2/4) has **not**
@@ -369,18 +388,81 @@ Also reusable: `jesd204b_rx_top.sv`'s per-lane wiring pattern
 template Milestone 5's `jesd204b_tx_top.sv` should mirror on the TX side
 (mirrored roles: `link_tx` generates what `datapath_rx` consumes, etc.).
 
-## Milestone 5 starting point
+## Milestone 5 resolution (for Milestone 6 to reuse, don't re-derive)
 
-Next per `instructions/06-BUILD-ROADMAP.md`: `transport_tx.sv`, `link_tx.sv`,
-`jesd204b_tx_top.sv`, then `tb_link_tx_rx_loopback.sv` — feed `link_tx`
-straight into this milestone's own `datapath_rx`/`jesd204b_rx_top`, no golden
-model needed on the check side since the already-validated RX core itself is
-now the checker. Per the standing width-flexibility requirement, give every
-new TX module `DW_OCTETS` from the start and sweep {2,4,8} in its
-testbench — don't retrofit later. `link_tx.sv` will need to generate the same
-`/F//A/`-every-frame-boundary pattern `transport_rx.sv` now strips
-positionally (see Milestone 4 resolution item 2 above) — reuse that same
-convention on the TX side rather than inventing a second one.
+TX side built: `transport_tx.sv` (mirrors `transport_rx.sv`, inserting
+markers positionally instead of stripping them — always `/F/`, never `/A/`,
+a documented simplification since nothing downstream distinguishes them, see
+its header), `link_tx.sv` (per-lane CGS/ILAS generator + `scrambler.sv`
+encode instance + an internal pacing buffer + a 1-octet/cycle serializer —
+see its header for why TX runs 1 octet/cycle at the output boundary, the
+mirror-image of `datapath_rx.sv`'s own width-bridging reasoning), and
+`jesd204b_tx_top.sv` (L lanes of `link_tx` + one shared `transport_tx`).
+`tb_link_tx_rx_loopback.sv` is the real exit criterion: `jesd204b_tx_top`
+wired straight into `jesd204b_rx_top`, no golden model at all — the RX core
+itself is now the checker.
+
+**Three real bugs, all in `transport_tx.sv`/`link_tx.sv`, found by
+integration tests — no unit test alone caught any of them**, same pattern as
+every other milestone in this project:
+
+1. **`transport_tx.sv`: lane-outer/octet-inner iteration order gave the
+   wrong gidx sequence.** Copied the same same-cycle-NBA-read fix
+   `transport_rx.sv` needed (`samp_hold_next`, blocking-written before
+   later same-cycle reads) but kept the *old* iteration order, which
+   doesn't guarantee gidx increases monotonically across lanes — found by
+   `tb_transport_tx.sv`'s round-trip test. Fixed by switching to
+   octet-outer/lane-inner (matching `transport_rx.sv`'s own documented
+   ordering requirement — see that module's header, and don't repeat this
+   for the third time if you add another module that walks this gidx
+   space).
+2. **`link_tx.sv`'s internal pacing-buffer backpressure threshold
+   (`DEPTH-1`) left no margin for pipeline latency and let the buffer
+   genuinely overflow**, corrupting/misaligning the stream after a handful
+   of correct samples. `transport_tx.sv` -> `scrambler.sv` is a 2-stage
+   registered pipeline, so up to 2 more words are already in flight when the
+   gate signal drops — found by `tb_link_tx_rx_loopback.sv` (an *unscrambled*,
+   single-lane debug run passed cleanly; a fresh standalone debug harness
+   with internal signal dumps was needed to catch this one, plain
+   `TESTBENCH FAILED` output wasn't enough). Fixed by gating at half
+   capacity instead of `DEPTH-1` — a comfortable margin for any reasonable
+   pipeline depth without needing to track it exactly; see `link_tx.sv`'s
+   header.
+3. **`link_tx.sv`'s output-side marker-position counter (`out_frame_pos`)
+   advanced on the cold-start refill cycle even though nothing valid was
+   actually output that cycle**, permanently offsetting every later
+   marker-position check by one octet — only visible with `SCR=1` (an
+   unscrambled run doesn't care about marker-position mislabeling, since
+   nothing downstream in this project inspects user-data-phase content by
+   value; the *scrambler* does care, since it uses `ctrl_i` to decide what
+   NOT to scramble, and that offset corrupted LFSR sync from that point on).
+   Fixed by gating the advance on `held_valid` alone, not `held_valid ||
+   buf_rd_valid` — see `link_tx.sv`'s header for the exact cycle-by-cycle
+   trace that found it.
+
+**General lesson reinforced again**: every module in this project so far
+that (a) walks a multi-octet/cycle datapath with a same-cycle accumulate-then-
+read pattern, or (b) has any kind of "gate signal drops, but pipelined data
+keeps arriving for N more cycles" flow control, has shipped with a real bug
+on the first pass. Assume both apply to the next module you write in this
+category, and check for them explicitly before trusting a clean per-unit-test
+compile.
+
+## Milestone 6 starting point
+
+Next per `instructions/06-BUILD-ROADMAP.md`: `tb_fault_injection.sv` — CGS
+loss mid-link, ILAS checksum corruption, skew exceeding buffer depth (doc 04
+§5 item 5). The goal is confirming every fault produces a *defined* response
+(documented re-sync or documented error flag), never silent data corruption
+or an unbounded hang. Useful building blocks already in place: `link_fsm.sv`
+already has a fault-re-entry path (`MAX_FAULT_CNT` consecutive misaligned
+cycles forces CGS re-entry — see its header); `ilas_check.sv` already reports
+`checksum_err_o`/`param_mismatch_o`; `elastic_buffer.sv` already reports
+`overflow_o`/`underflow_o` as hard faults. This milestone's job is *injecting*
+these conditions directly (not just trusting the modules report them
+correctly in isolation, which their own unit tests already established) and
+confirming the fault propagates correctly through the full multi-lane
+`jesd204b_rx_top.sv`, not just a single module.
 
 ## Makefile mechanics (for adding new test targets)
 
