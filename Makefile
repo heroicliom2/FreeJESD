@@ -66,6 +66,9 @@ $(eval $(call TEST_RULE,multilane_skew,rtl/common/jesd_pkg.sv rtl/common/scrambl
 $(eval $(call TEST_RULE,transport_tx,rtl/common/jesd_pkg.sv rtl/common/transport_tx.sv rtl/common/transport_rx.sv tb/common/tb_pkg.sv tb/unit/tb_transport_tx.sv))
 $(eval $(call TEST_RULE,link_tx_rx_loopback,rtl/common/jesd_pkg.sv rtl/common/scrambler.sv rtl/common/descrambler.sv rtl/common/octet_align.sv rtl/common/link_fsm.sv rtl/common/ilas_check.sv rtl/common/elastic_buffer.sv rtl/common/lmfc_gen.sv rtl/common/datapath_rx.sv rtl/common/buffer_release.sv rtl/common/transport_rx.sv rtl/common/jesd204b_rx_top.sv rtl/common/transport_tx.sv rtl/common/link_tx.sv rtl/common/jesd204b_tx_top.sv tb/common/tb_pkg.sv tb/integration/tb_link_tx_rx_loopback.sv))
 
+# --- Milestone 6 ---
+$(eval $(call TEST_RULE,fault_injection,rtl/common/jesd_pkg.sv rtl/common/scrambler.sv rtl/common/descrambler.sv rtl/common/octet_align.sv rtl/common/link_fsm.sv rtl/common/ilas_check.sv rtl/common/elastic_buffer.sv rtl/common/lmfc_gen.sv rtl/common/datapath_rx.sv rtl/common/buffer_release.sv rtl/common/transport_rx.sv rtl/common/jesd204b_rx_top.sv tb/common/tb_pkg.sv tb/common/jesd_golden_model.sv tb/integration/tb_fault_injection.sv))
+
 # --- later milestones append more $(eval $(call TEST_RULE,...)) lines here,
 #     one per tb/unit/tb_*.sv or tb/integration/tb_*.sv, per doc 06 ---
 

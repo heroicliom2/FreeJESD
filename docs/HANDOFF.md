@@ -19,14 +19,17 @@ or the user wants CI back, that's a fresh decision, not a default to restore.
 
 ## Status as of 2026-08-06
 
-Milestones 0-5 (`instructions/06-BUILD-ROADMAP.md`) are **implemented and
-verified** — `make test` passes end-to-end (16 testbenches). Milestone 4
+Milestones 0-6 (`instructions/06-BUILD-ROADMAP.md`) are **implemented and
+verified** — `make test` passes end-to-end (17 testbenches). Milestone 4
 (`buffer_release.sv`, `transport_rx.sv`, `jesd204b_rx_top.sv` for L=1/2/4)
 is documented in its own section below ("Milestone 4 resolution"); Milestone
 5 (`transport_tx.sv`, `link_tx.sv`, `jesd204b_tx_top.sv`, the TX->RX
 loopback) has its own section too ("Milestone 5 resolution") — **read that
 one before touching any TX-side code**, it documents three real bugs the
-loopback test caught that no unit test alone found.
+loopback test caught that no unit test alone found. Milestone 6 (fault
+injection, `tb_fault_injection.sv`) has its own section too ("Milestone 6
+resolution") — flags one real, still-open gap (no content-driven recovery
+path if CGS reappears mid-SYNCED) rather than pretending it's handled.
 
 Milestones 0-3 testbenches (10 of the 14):
 - `tb_smoke` — toolchain construct smoke test
@@ -81,11 +84,20 @@ Milestone 5 testbenches (the remaining 2):
   project's transport-layer bit-exactness is already separately proven by
   `tb_transport_tx.sv`/`tb_transport_rx.sv`)
 
-Milestone 4 (RX transport layer + multi-lane — `transport_rx.sv`,
-`buffer_release.sv`, extend to `jesd204b_rx_top.sv` for L=2/4) has **not**
-been started. That's the next task — see its starting-point section below,
-which covers real unfinished business this milestone deliberately left for
-it (the `/F//A/` marker-stripping gap in particular).
+Milestone 6 testbench (the 17th):
+- `tb_fault_injection` — three directed scenarios per doc 04 §5 item 5,
+  each proving the fault propagates correctly through the *full* chain, not
+  just that the owning module reports it correctly in isolation (already
+  covered by that module's own unit test): (a) a transient CGS-phase
+  interruption during bring-up, confirming the link still reaches SYNCED;
+  (b) a bit flip in an ILAS config octet, confirming `checksum_err_o` fires
+  and `link_fsm.sv` does NOT reach SYNCED off it, then a clean second pass
+  right after confirming the *whole recovery loop* actually works, not just
+  that the first pass correctly failed; (c) one lane that never sends
+  anything at all (infinite skew), confirming the other lane's
+  `elastic_buffer` reports `overflow_o` rather than silently corrupting or
+  misattributing data — the unrecoverable-skew counterpart to Milestone 4's
+  `tb_multilane_skew.sv` (which proved the *recoverable* case)
 
 ## Standing requirement: configurable datapath width (added 2026-08-05, after Milestone 3)
 
@@ -448,21 +460,56 @@ on the first pass. Assume both apply to the next module you write in this
 category, and check for them explicitly before trusting a clean per-unit-test
 compile.
 
-## Milestone 6 starting point
+## Milestone 6 resolution (for Milestone 7 to reuse, don't re-derive)
 
-Next per `instructions/06-BUILD-ROADMAP.md`: `tb_fault_injection.sv` — CGS
-loss mid-link, ILAS checksum corruption, skew exceeding buffer depth (doc 04
-§5 item 5). The goal is confirming every fault produces a *defined* response
-(documented re-sync or documented error flag), never silent data corruption
-or an unbounded hang. Useful building blocks already in place: `link_fsm.sv`
-already has a fault-re-entry path (`MAX_FAULT_CNT` consecutive misaligned
-cycles forces CGS re-entry — see its header); `ilas_check.sv` already reports
-`checksum_err_o`/`param_mismatch_o`; `elastic_buffer.sv` already reports
-`overflow_o`/`underflow_o` as hard faults. This milestone's job is *injecting*
-these conditions directly (not just trusting the modules report them
-correctly in isolation, which their own unit tests already established) and
-confirming the fault propagates correctly through the full multi-lane
-`jesd204b_rx_top.sv`, not just a single module.
+`tb_fault_injection.sv` implements doc 04 §5 item 5's three named scenarios,
+all as *integration*-level checks (each condition already had its own
+isolated unit-test coverage — `tb_link_fsm.sv`'s alignment-loss fault path,
+`tb_ilas_check.sv`'s checksum/param captures, `tb_elastic_buffer.sv`'s
+overflow/underflow directed tests — this milestone's actual job was proving
+the fault propagates correctly through the *full* chain, not re-proving the
+owning module reports it correctly).
+
+**One genuine interpretation call, documented rather than silently assumed**:
+doc 04's "(a) drop CGS mid-link, confirm re-sync" is ambiguous about *when*
+the drop happens. Read literally as "TX starts sending `/K/` again after the
+link is already SYNCED" (a mid-session resync signal), there is currently
+**no defined recovery path** for it: `link_fsm.sv`'s `LINK_SYNCED` state has
+no content-driven transitions in v0.1 (see its own header) — it would only
+notice via the *alignment-loss* fault path (`aligned_i` dropping), and only
+if whatever caused the CGS characters to reappear also happens to disrupt
+`octet_align.sv`'s own alignment, which isn't guaranteed. This project's test
+instead exercises the practically-meaningful reading: a transient dropout
+*during initial bring-up* (noise interrupting an otherwise-clean CGS run),
+confirming the link still reaches SYNCED despite it. **The mid-SYNCED
+resignal case remains a real, open gap** — if a future milestone needs it,
+it likely means adding a content-driven `LINK_SYNCED -> LINK_CGS` transition
+to `link_fsm.sv` gated on detecting `/K/` again, which doesn't exist today.
+
+Also confirmed by this milestone (not a design change, just now verified at
+the integration level): `ilas_check.sv`'s `cfg_valid_o` is LOW, not high,
+on a checksum/param failure (`cfg_valid_o <= settings_match && checksum_match`
+when `enable_i=1` — see its own source) — a checker gating on
+`cfg_valid_o && error_flag` together will never see the error, since the two
+are mutually exclusive by construction. Check the error flags directly,
+independent of `cfg_valid_o`.
+
+## Milestone 7 starting point
+
+Next per `instructions/06-BUILD-ROADMAP.md`: `stpl_gen.sv`/`stpl_checker.sv`
+(doc 03's Standard Test Pattern generator/checker, an optional top-level
+self-test mode giving downstream users of this IP an interop self-check
+without needing this project's own testbenches), `make lint` (Verilator —
+not installed on the primary dev machine, see docs/TOOLCHAIN.md, so this
+still currently no-ops cleanly rather than actually linting; installing it
+and triaging real findings is part of this milestone, not before), a real
+`docs/ARCHITECTURE.md` reflecting what actually got built (not the spec
+pack's plan — diagrams, parameter table, documented deviations like the
+open-loop TX/RX handshake, the `/F//A/`-is-always-`/F/` TX simplification,
+etc.), and `THIRD_PARTY_NOTICES.md` crediting the two reference repos doc 00
+names. Exit criterion per the roadmap: `make test` green (already true, 17
+testbenches), `make lint` clean or documented exceptions, README reflecting
+the finished v0.1 scope.
 
 ## Makefile mechanics (for adding new test targets)
 

@@ -57,8 +57,11 @@ its header comment for verification status first.
       JEDEC mapping table available in this environment)
 - [ ] APB/AXI4-Lite register map for configuration and status (stretch goal, post-v0.1)
 - [x] Simulation testbenches (unit-level infrastructure, codec/scrambler tests, golden-model TX
-      generator, full RX-chain and multi-lane deskew integration tests, and a real TX->RX loopback
-      — `jesd204b_tx_top` feeding `jesd204b_rx_top` directly with no golden model on the check side)
+      generator, full RX-chain and multi-lane deskew integration tests, a real TX->RX loopback
+      — `jesd204b_tx_top` feeding `jesd204b_rx_top` directly with no golden model on the check side
+      — and directed fault-injection tests: a mid-bring-up CGS interruption, an ILAS checksum
+      failure followed by a clean recovery pass, and an unrecoverable lane skew that must report a
+      defined `overflow_o` fault rather than silently corrupting data)
 - [ ] FPGA reference designs (Xilinx / Intel)
 
 ## Repository Structure
@@ -112,8 +115,8 @@ version and machine-specific setup notes if you're setting up fresh.
 ## Status
 
 > **Early development, actively built milestone-by-milestone by an AI coding
-> agent.** Milestones 0–5 are implemented and passing under Icarus Verilog
-> (16 testbenches, `make test`): toolchain smoke test, shared package
+> agent.** Milestones 0–6 are implemented and passing under Icarus Verilog
+> (17 testbenches, `make test`): toolchain smoke test, shared package
 > (`jesd_pkg`, including the ILAS config-octet layout), 8b/10b codec,
 > scrambler/descrambler, an independent golden-model TX octet-stream
 > generator (CGS → 4-multiframe ILAS → scrambled user data), a
@@ -125,11 +128,14 @@ version and machine-specific setup notes if you're setting up fresh.
 > (`transport_rx`, `buffer_release`, `jesd204b_rx_top`) — verified for
 > L=1/2/4 lanes x all three datapath widths, plus a dedicated multi-lane
 > deskew test that injects real inter-lane skew and confirms
-> `buffer_release` still waits for every lane before releasing — and now a
+> `buffer_release` still waits for every lane before releasing — a
 > full TX side (`transport_tx`, `link_tx`, `jesd204b_tx_top`), verified by
 > wiring it directly into the RX core with no golden model involved at all:
 > the already-validated RX core is the checker, for L=1/2/4 lanes x both
-> scrambled and unscrambled links. See
+> scrambled and unscrambled links — and now directed fault injection proving
+> those faults are handled *end to end* (defined error flags, successful
+> re-sync, no silent corruption), not just correctly reported by the owning
+> module in isolation. See
 > [instructions/06-BUILD-ROADMAP.md](instructions/06-BUILD-ROADMAP.md) for
 > the full milestone list and exit criteria,
 > [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md) for a running log of real bugs the
