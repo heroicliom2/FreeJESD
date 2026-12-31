@@ -34,9 +34,8 @@ Also worth knowing:
 
 - The ILAS octet packing and checksum follow JESD204B's published field layout
   from general knowledge; the JEDEC text itself was not available.
-- The sample is assumed left-justified, two zero bits last. The datasheet text
-  says the frame is zero padded; the bit positions in its figure 35 could not
-  be read and should be confirmed with the ADC's ramp pattern.
+- The sample is left-justified with two zero bits last, as in figure 35 of the
+  ADC14X250 datasheet.
 - Comma alignment is enabled only during code group sync. In user data, /F/
   (K28.7) followed by some characters contains a false comma.
 - With scrambling, the first frame of user data is dropped on all lanes because

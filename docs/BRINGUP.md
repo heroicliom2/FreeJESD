@@ -9,8 +9,19 @@ Not yet tried on hardware. ADC details are from TI datasheet SLASE49B.
    (0x0060): the first clears JESD_EN, which is required before changing K, the
    second sets it again. For scrambling use 0xE0, 0xE1 and set
    `LINK_TIMING[16]`.
-3. After ADC calibration, enable SYSREF detection (`SYS_EN`, OM1 bit 2). It is
-   off by default, and SYSREF must not reach the ADC during calibration.
+3. Wait for `JESD_STATUS` (0x006C) bit 1, CAL_DONE, then enable SYSREF
+   detection: write 0x85 to OM1 (0x0012). It is off by default. Keep bit 7 as
+   you need it: 1 is two's complement, which the core's sign extension expects.
+
+### Continuous SYSREF and the ADC's PLL calibration
+
+The datasheet forbids SYSREF events during the ADC's PLL calibration (section
+8.3.11.2). An edge that moves the ADC's frame clock starts that calibration,
+which takes about 153,000 sample clocks (0.6 ms at 250 MSPS). A continuous
+10 MHz SYSREF keeps sending edges throughout. Unless TI confirms that already
+aligned edges are harmless, use the LMK0482x SYSREF pulser: send one pulse to
+the ADCs and the FPGA, wait 1 ms, and check PLL_LOCK (`JESD_STATUS` bit 2). The
+core needs only one edge; set `SYSREF_CTRL[1]` for one-shot mode.
 
 ## Link
 
