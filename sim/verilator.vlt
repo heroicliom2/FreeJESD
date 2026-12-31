@@ -1,0 +1,6 @@
+`verilator_config
+// Reserved register bits, and cfg_t fields consumed before the cfg_q stage
+lint_off -rule UNUSEDSIGNAL -file "*/fjrx_csr.sv" -match "Bits of signal are not used*"
+lint_off -rule UNUSEDSIGNAL -file "*/open_jesd204b_rx.sv" -match "Bits of signal are not used: 'cfg_q'*"
+// The AXI reset asynchronously asserts the core reset synchroniser by design
+lint_off -rule SYNCASYNCNET -file "*/open_jesd204b_rx.sv"
